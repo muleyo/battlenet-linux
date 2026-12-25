@@ -514,7 +514,7 @@ fn chat_log(e: &social::Event) {
 }
 
 /// Stands in for a game when there is none: chat and the shop need only the region of the account.
-fn account_game(region: String) -> Game {
+pub(crate) fn account_game(region: String) -> Game {
     Game { product: "wow".into(), root: PathBuf::new(), region, prefix: None, runtime: None, launcher: Launcher::Proton, launcher_login: false, launch_key: None, exe: None, args: vec![], env: Default::default(), install: None, update_mode: None, locale: None, speech: None, modify: None }
 }
 
@@ -1401,6 +1401,36 @@ impl App {
         }
         let item = fav.remove(from);
         fav.insert(target, item);
+        self.save();
+    }
+
+    /// The games of the library, all of them, in the order they are shown.
+    pub(crate) fn library_families(&self) -> Vec<String> {
+        use bnet_core::catalog::{families, family_id};
+        let mut fams: Vec<String> = families().into_iter().map(String::from).collect();
+        for g in self.cfg.games.values() {
+            let f = family_id(&g.product);
+            if !fams.iter().any(|x| x == f) {
+                fams.push(f.to_string());
+            }
+        }
+        let order = &self.cfg.settings.library_order;
+        fams.sort_by_key(|f| order.iter().position(|o| o == f).unwrap_or(order.len()));
+        fams
+    }
+
+    /// Puts the game of one product where the game of another is in the library, whatever is hidden between them.
+    pub(crate) fn move_in_library(&mut self, product: &str, target: &str) {
+        use bnet_core::catalog::family_id;
+        let mut fams = self.library_families();
+        let place = |p: &str| fams.iter().position(|f| f == family_id(p));
+        let (Some(from), Some(to)) = (place(product), place(target)) else { return };
+        if from == to {
+            return;
+        }
+        let item = fams.remove(from);
+        fams.insert(to, item);
+        self.cfg.settings.library_order = fams;
         self.save();
     }
 
@@ -2322,6 +2352,10 @@ impl App {
         let sibling = f.sibling_root().map(Path::to_path_buf);
         let send = self.sender();
         let (product, region) = (product.to_string(), region.to_string());
+        // The tests only open the dialog.
+        if cfg!(test) {
+            return;
+        }
         std::thread::spawn(move || {
             let r = guarded(|| {
                 tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
