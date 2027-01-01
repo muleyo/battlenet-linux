@@ -23,6 +23,9 @@ const CLEAR: &[&str] = &[
     "the game is not installed",
     "another game or program is installed in it",
     "unmount it first",
+    "account could not be set while the game runs",
+    "has the login of another account",
+    "the login has changed meanwhile",
 ];
 
 /// What errors contain (in lower case), and what they mean for the user. The first match counts: the token helper's
@@ -109,6 +112,9 @@ mod tests {
         let t = plain("The install cannot start", "not enough space in /games: 90.0 GiB needed, 12.5 GiB free");
         assert_eq!(t, "The install cannot start. Not enough space in /games: 90.0 GiB needed, 12.5 GiB free.");
         assert_eq!(chat("opening chat failed (status 3)"), format!("Opening chat failed. The server refused the request. Try again later. {LOG_HINT}"));
+        let t = plain("The game could not be started", "the game still has the login of another account, and no new one could be made");
+        assert_eq!(t, "The game could not be started. The game still has the login of another account, and no new one could be made.");
+        assert_eq!(plain("Login failed", "the login has changed meanwhile"), "Login failed. The login has changed meanwhile.");
         // Anything unknown shows nothing technical.
         let t = plain("Download failed", "varint too long");
         assert_eq!(t, format!("Download failed. Something unexpected happened. {LOG_HINT}"));
