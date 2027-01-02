@@ -1,7 +1,7 @@
 //! Maps the controller's state onto the Slint window and routes the window's callbacks back to it.
 use crate::controller::{AddForm, App, Check, GameState, InstallRequest, Tab, human_bytes, human_eta, progress_line, speeds, time_left, PRODUCTS};
 use crate::chat::{Link, RowKind};
-use crate::{ChangeLine, DlRow, Fonts, Menu, Motion, Web, ChatMsg, ChatsWindow, FamilyRow, FriendRow, GameRow, HelpItem, LibRow, NewsRow, PanelLicense, PanelRow, ViewVersion, GsVersion, ImportRow, MainWindow, News, AvatarChoice, PackageRow, Social};
+use crate::{ChangeLine, DlRow, Fonts, Menu, Motion, Web, ChatMsg, ChatsWindow, FamilyRow, FriendRow, GameRow, HelpItem, LibRow, NewsRow, PanelLicense, PanelRow, ListVersion, ViewVersion, GsVersion, ImportRow, MainWindow, News, AvatarChoice, PackageRow, Social};
 use bnet_core::config::{AfterLaunch, DownloadKind, Launcher, StartPage, UpdateMode, typed_path};
 use bnet_core::install::Install;
 use bnet_core::login;
@@ -29,8 +29,8 @@ struct Models {
     panels: Rc<VecModel<PanelRow>>,
     panel_licenses: Rc<VecModel<PanelLicense>>,
     view_versions: Rc<VecModel<ViewVersion>>,
-    versions: Rc<VecModel<SharedString>>,
-    versions_dev: Rc<VecModel<SharedString>>,
+    versions: Rc<VecModel<ListVersion>>,
+    versions_dev: Rc<VecModel<ListVersion>>,
     licenses: Rc<VecModel<SharedString>>,
     runtimes: Rc<VecModel<SharedString>>,
     families: Rc<VecModel<FamilyRow>>,
@@ -472,7 +472,7 @@ fn sync(app: &App, w: &MainWindow, m: &Models) {
         for fam in &fams {
             let members: Vec<&String> = ordered.iter().filter(|n| family_id(&app.cfg.games[*n].product) == fam).collect();
             let mine = !members.is_empty() || !app.cfg.settings.not_owned.contains(fam);
-            let installed: Vec<&String> = members.iter().copied().filter(|n| app.outdated(n) || !matches!(app.states.get(*n).map(|s| &s.check), Some(Check::NotInstalled))).collect();
+            let installed: Vec<&String> = members.iter().copied().filter(|n| installed(app, n)).collect();
             let lead = installed.first().or(members.first()).copied();
             let title = match lead {
                 Some(n) if family_name(fam) == fam.as_str() => game_title(app, n, &app.cfg.games[n].product),
@@ -626,8 +626,10 @@ fn sync(app: &App, w: &MainWindow, m: &Models) {
             let entries = app.version_entries(family);
             let current = entries.iter().find(|(_, g, p)| if virt.is_some() { *p == product } else { g.as_deref() == Some(name) });
             // The live versions, then the test realms: the list shows them under their own headings.
-            set_vec(&m.versions, entries.iter().filter(|(_, _, p)| !bnet_core::catalog::is_test_realm(p)).map(|(t, _, _)| ss(t.as_str())).collect());
-            set_vec(&m.versions_dev, entries.iter().filter(|(_, _, p)| bnet_core::catalog::is_test_realm(p)).map(|(t, _, _)| ss(t.as_str())).collect());
+            let (dev, live): (Vec<_>, Vec<_>) = entries.iter().partition(|(_, _, p)| bnet_core::catalog::is_test_realm(p));
+            let listed = |(t, g, _): &(String, Option<String>, String)| ListVersion { title: ss(t.as_str()), installed: g.as_deref().is_some_and(|n| installed(app, n)) };
+            set_vec(&m.versions, live.into_iter().map(listed).collect());
+            set_vec(&m.versions_dev, dev.into_iter().map(listed).collect());
             w.set_version_current(ss(current.map_or_else(|| game_title(app, name, &game.product), |(t, _, _)| t.clone())));
             let shown = app.shown_versions(&product);
             let many = shown.len() > 1;
@@ -796,6 +798,11 @@ fn upgrade_available(app: &App, lead: &str, product: &str) -> bool {
     let Some(license) = saved.licenses_for(product).iter().find(|l| l.name == name) else { return false };
     // A banned, suspended or locked license has nothing to upgrade.
     matches!(app.account_status.get(&license.id), Some(Ok(st)) if !st.banned && !st.suspended && !st.locked && !st.licenses.is_empty() && !st.licenses.iter().any(|l| up.owned.contains(l)))
+}
+
+/// Whether a game counts as installed in the lists: also while the check still runs.
+fn installed(app: &App, name: &str) -> bool {
+    app.outdated(name) || !matches!(app.states.get(name).map(|s| &s.check), Some(Check::NotInstalled))
 }
 
 /// What a game with a running download does.
@@ -4387,6 +4394,15 @@ mod tests {
             set("live", done(true));
             set("era", done(true));
             set("quick", Check::NotInstalled);
+            // The drop-down greys the versions without files: this one, and those never set up.
+            set("era", Check::NotInstalled);
+            w.invoke_select_game("live".into());
+            let listed = app.borrow().version_entries("wow").into_iter().filter(|(_, _, p)| !bnet_core::catalog::is_test_realm(p));
+            let wanted: Vec<_> = listed.map(|(title, name, _)| (title, name.as_deref() == Some("live"))).collect();
+            assert!(wanted.len() > 2 && wanted.iter().filter(|(_, here)| *here).count() == 1);
+            assert_eq!(w.get_versions().iter().map(|v| (v.title.to_string(), v.installed)).collect::<Vec<_>>(), wanted);
+            assert!(w.get_versions_dev().iter().count() > 0 && w.get_versions_dev().iter().all(|v| !v.installed));
+            set("era", done(true));
             let quick = |family: &str| {
                 w.invoke_set_lib_filter(3);
                 let row = w.get_library().iter().find(|r| bnet_core::catalog::family_id(&r.product) == family).unwrap();

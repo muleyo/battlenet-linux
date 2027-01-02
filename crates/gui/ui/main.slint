@@ -130,6 +130,9 @@ export struct PanelLicense {
     current: bool,
 }
 
+/// A version in the drop-down.
+export struct ListVersion { title: string, installed: bool }
+
 /// A version in the list of what can be shown next to each other.
 export struct ViewVersion {
     product: string,
@@ -697,8 +700,8 @@ export component MainWindow inherits Window {
     in property <int> lib-installed;
     in property <int> lib-favorites;
     in property <int> lib-filter;
-    in property <[string]> versions;
-    in property <[string]> versions-dev;
+    in property <[ListVersion]> versions;
+    in property <[ListVersion]> versions-dev;
     // A list in the menu: rows of 30 px and headings of 24 px with 2 between, and 6 around.
     property <length> version-menu-height: (root.versions.length + root.versions-dev.length) * 30px + (root.versions-dev.length > 0 ? 48px : 0px) + (root.versions.length + root.versions-dev.length + (root.versions-dev.length > 0 ? 2 : 0) - 1) * 2px + 12px;
     in property <string> version-current;
@@ -1977,9 +1980,9 @@ export component MainWindow inherits Window {
         if Menu.kind == "versions": VerticalLayout {
             spacing: 2px;
             if root.versions-dev.length > 0: Rectangle { height: 24px; Text { x: 10px; text: "Live"; color: P.weak; font-size: 11px * Fonts.scale; font-weight: 700; vertical-alignment: center; } }
-            for v in root.versions: MenuItem { text: v; text-color: v == root.version-current ? P.accent-hover : P.text; clicked => { Menu.open = false; root.pick-version(v); } }
+            for v in root.versions: MenuItem { text: v.title; text-color: v.title == root.version-current ? P.accent-hover : v.installed ? P.text : P.text.mix(P.weak, 35%); clicked => { Menu.open = false; root.pick-version(v.title); } }
             if root.versions-dev.length > 0: Rectangle { height: 24px; Text { x: 10px; text: "Development"; color: P.weak; font-size: 11px * Fonts.scale; font-weight: 700; vertical-alignment: center; } }
-            for v in root.versions-dev: MenuItem { text: v; text-color: v == root.version-current ? P.accent-hover : P.text; clicked => { Menu.open = false; root.pick-version(v); } }
+            for v in root.versions-dev: MenuItem { text: v.title; text-color: v.title == root.version-current ? P.accent-hover : v.installed ? P.text : P.text.mix(P.weak, 35%); clicked => { Menu.open = false; root.pick-version(v.title); } }
         }
         if Menu.kind == "favadd": VerticalLayout {
             spacing: 0px;
