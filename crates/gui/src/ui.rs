@@ -3251,11 +3251,22 @@ mod tests {
             a.selected = Some("wow".into());
             a.remember_game();
             assert!(a.lookup_due(), "the player opened it");
+            // After a login every version looks for its accounts, but a test version has none to find.
+            a.cfg.games.get_mut("wow").unwrap().product = "wowt".into();
+            a.start_lookup("wow");
+            assert!(!a.states["wow"].lookup_busy);
+            a.cfg.games.get_mut("wow").unwrap().product = "wow".into();
             a.social_busy = true;
             assert!(!a.lookup_due(), "the chat is getting its login");
             a.social_busy = false;
             std::fs::remove_file(&record).unwrap();
             (a.chat.link, a.cfg.settings.region) = (Link::Off, "kr".into());
+            // Another account may have logged in on the page of a test version, which looks for none.
+            a.states.get_mut("wow").unwrap().lookup_tried = true;
+            a.tx.lock().unwrap().send(crate::controller::Msg::LoginDone("ptr".into(), Ok(()))).unwrap();
+            a.drain();
+            assert!(!a.states["wow"].lookup_tried);
+            a.states.remove("ptr");
             a.cfg.games.remove("wow");
             assert_eq!(start(&mut a, StartPage::Last), (0, None), "the game is gone");
             (a.cfg.settings.last_game, a.cfg.settings.last_version, a.cfg.settings.start_page) = (None, None, StartPage::Mine);
