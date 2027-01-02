@@ -3801,6 +3801,27 @@ mod tests {
             tell(has(&[1, 7]));
             assert_eq!(count(0), (0, 0), "bought");
             tell(has(&[1]));
+            // A refused sign-in ticket: the web page opens signed out, and is started once.
+            use crate::controller::{TicketFor, WebCtx};
+            let refused = || {
+                app.borrow_mut().ticket_wants.push_back(TicketFor::WebStart);
+                tell(crate::controller::Msg::Social(run, Event::GameToken { title: bnet_core::bgs::program_code("App"), token: Err("no".into()) }));
+                assert!(app.borrow().web_ticket.as_ref().is_some_and(Option::is_none) && app.borrow().ticket_wants.is_empty());
+            };
+            refused();
+            app.borrow_mut().web_wanted(Some(WebCtx::Shop));
+            assert!(app.borrow().web_ticket.is_none(), "started with what there is");
+            refused();
+            app.borrow_mut().web_wanted(Some(WebCtx::Shop));
+            assert!(app.borrow().web_ticket.is_some(), "it does not start again while it is open");
+            // The answer is not kept for the next page.
+            app.borrow_mut().web_wanted(None);
+            std::thread::sleep(std::time::Duration::from_millis(2100));
+            app.borrow_mut().web_wanted(None);
+            assert!(app.borrow().web_ticket.is_none());
+            refused();
+            app.borrow_mut().web_wanted(Some(WebCtx::Shop));
+            assert!(app.borrow().web_ticket.is_none(), "another page starts");
             app.borrow_mut().drop_social();
             assert_eq!(count(0), (0, 0), "logged out");
 
