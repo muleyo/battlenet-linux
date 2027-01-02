@@ -400,9 +400,10 @@ pub(crate) struct App {
     avatar_asked: HashSet<u32>,
     web: Option<crate::web::WebProc>,
     /// Who is waiting for a login ticket the service was asked to make. Tickets work once, so each sign-in gets its own.
-    ticket_wants: std::collections::VecDeque<TicketFor>,
-    /// A ticket for the web helper's start, never shown or logged.
-    web_ticket: Option<social::Secret>,
+    pub(crate) ticket_wants: std::collections::VecDeque<TicketFor>,
+    /// A ticket for the web helper's start, never shown or logged. The inner one is empty when the service refused: the
+    /// page then opens signed out.
+    pub(crate) web_ticket: Option<Option<social::Secret>>,
     /// The running web helper was given a ticket to sign in with.
     web_has_ticket: bool,
     /// What the web view shows now.
@@ -421,6 +422,7 @@ pub(crate) struct App {
     /// Size of the view in points, and the screen scale.
     web_size: (f32, f32, f32),
     web_idle_since: Option<Instant>,
+    /// The page on screen was started, or could not be: that is not tried again until it is left.
     web_started: bool,
     /// Where the page area is, in the window's logical pixels.
     pub(crate) web_geom: Option<(f32, f32, f32, f32)>,
@@ -479,7 +481,7 @@ pub(crate) struct App {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TicketFor {
+pub(crate) enum TicketFor {
     Gifts,
     WebStart,
     /// The running web helper, which used up its ticket.
@@ -1284,6 +1286,8 @@ impl App {
             if since.elapsed() > Duration::from_secs(2) {
                 self.forget_web();
                 self.web_started = false;
+                // The next page asks for its own, maybe for another account.
+                self.web_ticket = None;
             }
             return;
         };
@@ -1301,7 +1305,7 @@ impl App {
                 w.command(format!("go {url}"));
                 self.web_ctx = Some(ctx);
             }
-            (None, _) => {
+            (None, _) if !self.web_started => {
                 // Signed in as the launcher: the page waits for the service to make its ticket.
                 if self.web_ticket.is_none() && self.want_ticket(TicketFor::WebStart) {
                     return;
@@ -1345,7 +1349,7 @@ impl App {
                     send(Msg::Gifts(r));
                 });
             }
-            Some(TicketFor::WebStart) => self.web_ticket = Some(ticket),
+            Some(TicketFor::WebStart) => self.web_ticket = Some(Some(ticket)),
             Some(TicketFor::WebLive) => {
                 if let Some(p) = &self.web {
                     p.command(format!("ticket {}", ticket.expose()));
@@ -1458,13 +1462,12 @@ impl App {
     }
 
     fn start_web(&mut self, url: &str, ctx: WebCtx) {
-        let Some(helper) = login::web_helper() else { return };
+        self.web_started = true;
+        let ticket = self.web_ticket.take().flatten();
+        // The tests open no web page.
+        let Some(helper) = login::web_helper().filter(|_| !cfg!(test)) else { return };
         let Ok(profile) = login::web_profile() else { return };
-        if self.web_started && self.web.is_none() {
-            return;
-        }
         let send = self.sender();
-        let ticket = self.web_ticket.take();
         // On Wayland the page is drawn by the helper on the graphics card and shown on a subsurface of this window; on
         // X11 there is nothing to put it on, so its pictures come over as memory and the window draws them.
         use slint::winit_030::WinitWindowAccessor;
@@ -1502,7 +1505,6 @@ impl App {
                 self.web = Some(p);
                 self.web_has_ticket = ticket.is_some();
                 self.web_ctx = Some(ctx);
-                self.web_started = true;
             }
             Err(e) => login::note_chat(&format!("could not start the web view: {e}")),
         }
@@ -2412,10 +2414,16 @@ impl App {
                     // An app login signs in to a web page; a game login starts the game waiting for it.
                     if let social::Event::GameToken { title, token } = &e {
                         if *title == bnet_core::bgs::program_code("App") {
-                            if let Ok(t) = token {
-                                self.ticket_arrived(t.clone());
-                            } else if self.ticket_wants.pop_front() == Some(TicketFor::Gifts) {
-                                self.gifts_busy = false;
+                            match token {
+                                Ok(t) => self.ticket_arrived(t.clone()),
+                                Err(e) => {
+                                    login::note_chat(&format!("no ticket to sign in to a web page: {e}"));
+                                    match self.ticket_wants.pop_front() {
+                                        Some(TicketFor::Gifts) => self.gifts_busy = false,
+                                        Some(TicketFor::WebStart) => self.web_ticket = Some(None),
+                                        _ => {}
+                                    }
+                                }
                             }
                         } else {
                             for (name, _, _, wanted) in take_where(&mut self.token_wait, |w| w.1 == *title) {
