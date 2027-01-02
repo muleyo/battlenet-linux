@@ -1712,7 +1712,8 @@ impl App {
         let Some(game) = self.cfg.games.get(name).cloned() else { return };
         let logged_in = self.account(name).is_some();
         let st = self.states.entry(name.into()).or_default();
-        if st.lookup_busy || !logged_in || prefix_gone(&game, st) {
+        // A development build is always refused: it asks for its game account in the game.
+        if st.lookup_busy || !logged_in || prefix_gone(&game, st) || bnet_core::catalog::is_test_realm(&game.product) {
             return;
         }
         st.lookup_busy = true;
@@ -2095,7 +2096,8 @@ impl App {
                         let st = self.states.entry(n.clone()).or_default();
                         st.account = None;
                         st.account_failed = false;
-                        st.lookup_tried = false;
+                        // One login covers every game: each page may look for the accounts of this one.
+                        self.states.values_mut().for_each(|s| s.lookup_tried = false);
                         self.start_lookup(&n);
                         self.refresh_account(&n);
                         if self.account(&n).is_some() {
